@@ -25,9 +25,21 @@ A project is identified by the nearest `.git` upward, with worktrees and submodu
 
 - **90 s after a session goes idle** — the increment since the last cursor is distilled.
 - **when the agent leaves the registry** — a final pass catches the closing turn.
-- **every night at 03:30** — compress bloated topics, retire superseded facts, archive topics nobody ever saw, back-fill what the plugin missed, promote shared experience.
+- **every night at 03:30** — compress bloated topics, reconcile facts against each other, archive topics nobody ever saw, back-fill what the plugin missed, promote shared experience.
 
 Daytime writes are append-only. Rewriting and deleting belong to the nightly pass, which is what gives a wrong daytime fact somewhere to be corrected.
+
+## Facts that stop being true
+
+A library written over days contradicts itself: Monday's "the back-fill is not implemented" is still standing on Tuesday after it shipped. Nightly reconciliation retires what a later fact replaced, what stopped being true, and what says the same thing twice.
+
+Retirement is never deletion — the fact is struck through and its provenance names the replacement (`被 ^f-abc123 推翻：功能已经实现`). The ordinary retention then removes it for good. Nothing disappears without a trace, and a wrong retirement is visible in the file you already own.
+
+Duplicate detection is deliberately conservative: character-bigram similarity catches near-verbatim repeats, a model call catches paraphrase. Rewording that a threshold low enough to catch would also merge facts that merely share a subject.
+
+## Quotes are checked
+
+A stored `quote` is a claim about what was said, so it is verified against the cited event: a quote that is not verbatim is replaced with a real excerpt, and the substitution is counted in the journal. This makes a fabricated quotation structurally impossible. It does not prove the quote *supports* the claim — only a reader can judge that.
 
 ## What one fact looks like
 
@@ -62,7 +74,7 @@ Patch row (`cordis.patch.yml`):
 {
   "inject": { "maxBytes": 16384 },
   "distill": { "idleDelayMs": 90000 },
-  "nightly": { "at": "03:30", "model": { "provider": "litellm", "model": "gpt-5.6-sol" }, "backfill": true, "maxBackfills": 2, "promote": true },
+  "nightly": { "at": "03:30", "model": { "provider": "litellm", "model": "gpt-5.6-sol" }, "reconcile": true, "backfill": true, "maxBackfills": 2, "promote": true },
   "debug": false
 }
 ```
@@ -88,6 +100,8 @@ Patch row (`cordis.patch.yml`):
 - **A gap that fails three times is dropped**, and a session with no recorded working directory can never be back-filled. A session whose log was never flushed cannot be recovered either — the log itself does not exist.
 - **`debug: true` writes `log/debug.jsonl`** with every lifecycle decision, which is how to answer "why is my memory empty".
 - **No secret redaction.** `denyContains` is an opt-in substring list and is empty by default.
+- **Paraphrase deduplication depends on the model.** A deterministic pass only merges near-verbatim repeats, because a looser threshold would merge facts that merely share a subject.
+- **Task narration is filtered heuristically.** A claim that both narrates the user's instruction and points at this run is dropped; `distill.dropNarration: false` turns that off.
 - **Usage means "surfaced", not "read".** `log/usage.jsonl` records which topics an injected index listed; the model's own file reads are not observable, so archival uses the weaker signal.
 - **Host filesystem only.** Reads and writes use `node:fs`, not the `ctx.fs` provider seam.
 

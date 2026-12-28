@@ -50,6 +50,8 @@ export interface DistillConfig {
   model?: ModelRoute
   /** Response token bound for one distillation (default 4096). */
   maxTokens?: number
+  /** Whether claims narrating this run instead of the world are dropped (default true). */
+  dropNarration?: boolean
 }
 
 /** Nightly compaction. */
@@ -68,6 +70,12 @@ export interface NightlyConfig {
   supersededRetentionDays?: number
   /** Archived (never-read) topics older than this many days leave the active tree (default 90). */
   pruneAfterDays?: number
+  /** Whether facts are reconciled nightly against each other (default true). */
+  reconcile?: boolean
+  /** How many standing facts a scope needs before reconciliation runs (default 8). */
+  reconcileAbove?: number
+  /** Most facts one reconciliation call may review (default 120). */
+  maxFactsToReview?: number
   /** Whether outstanding gaps are back-filled from stored logs (default true). */
   backfill?: boolean
   /** Most sessions a single night may back-fill (default 2). */
@@ -148,6 +156,7 @@ export const Config: z<Config> = z.object({
     maxFactsPerRun: z.number(),
     model: MODEL_ROUTE,
     maxTokens: z.number(),
+    dropNarration: z.boolean(),
   }),
   nightly: z.object({
     enabled: z.boolean(),
@@ -157,6 +166,9 @@ export const Config: z<Config> = z.object({
     staleDays: z.number(),
     supersededRetentionDays: z.number(),
     pruneAfterDays: z.number(),
+    reconcile: z.boolean(),
+    reconcileAbove: z.number(),
+    maxFactsToReview: z.number(),
     backfill: z.boolean(),
     maxBackfills: z.number(),
     promote: z.boolean(),
@@ -202,6 +214,7 @@ export const DEFAULTS: Defaults = {
     maxInputBytes: 120_000,
     maxFactsPerRun: 8,
     maxTokens: 4096,
+    dropNarration: true,
   },
   nightly: {
     enabled: true,
@@ -210,6 +223,9 @@ export const DEFAULTS: Defaults = {
     staleDays: 14,
     supersededRetentionDays: 30,
     pruneAfterDays: 90,
+    reconcile: true,
+    reconcileAbove: 8,
+    maxFactsToReview: 120,
     backfill: true,
     maxBackfills: 2,
     promote: true,
@@ -323,6 +339,8 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
   positive(nightly.staleDays, 'nightly.staleDays')
   positive(nightly.supersededRetentionDays, 'nightly.supersededRetentionDays')
   positive(nightly.pruneAfterDays, 'nightly.pruneAfterDays')
+  positive(nightly.reconcileAbove, 'nightly.reconcileAbove')
+  positive(nightly.maxFactsToReview, 'nightly.maxFactsToReview')
   positive(nightly.maxBackfills, 'nightly.maxBackfills')
   positive(nightly.promoteAfter, 'nightly.promoteAfter')
   positive(nightly.maxTopicsPerNight, 'nightly.maxTopicsPerNight')
@@ -356,6 +374,7 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
       maxFactsPerRun: distill.maxFactsPerRun,
       model: distillModel,
       maxTokens: distill.maxTokens,
+      dropNarration: distill.dropNarration !== false,
     },
     nightly: {
       enabled: nightly.enabled !== false,
@@ -365,6 +384,9 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
       staleDays: nightly.staleDays,
       supersededRetentionDays: nightly.supersededRetentionDays,
       pruneAfterDays: nightly.pruneAfterDays,
+      reconcile: nightly.reconcile !== false,
+      reconcileAbove: nightly.reconcileAbove,
+      maxFactsToReview: nightly.maxFactsToReview,
       backfill: nightly.backfill !== false,
       maxBackfills: nightly.maxBackfills,
       promote: nightly.promote !== false,

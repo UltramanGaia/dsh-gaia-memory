@@ -62,3 +62,16 @@ export async function collectAnswer(llm: LlmStream, options: GenerateOptions): P
 export function oneShot(prompt: string, system: string): GenerateOptions['messages'] {
   return [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
 }
+
+/**
+ * Instruction appended when a model answered with something other than JSON.
+ *
+ * Nightly passes have no second chance until tomorrow, so a prose answer costs a
+ * whole night's maintenance. One retry that names the failure converts most of
+ * those into a usable answer.
+ */
+export const JSON_RETRY_SUFFIX = `
+
+## 注意
+
+你上一次的回答不是合法 JSON。这次只输出那个 JSON 对象本身：不要解释、不要前后缀、不要代码围栏。`

@@ -62,8 +62,8 @@ export interface NightlyState {
 /** One distillation journal line. */
 export interface DistillLogEntry {
   at: string
-  /** `session` or `nightly`. */
-  kind: 'session' | 'nightly'
+  /** Which pass produced this line. */
+  kind: 'session' | 'nightly' | 'reconcile'
   /** Whether this run read a live buffer or a stored log. */
   origin?: 'live' | 'backfill'
   /** Session identity for session runs. */
@@ -77,6 +77,12 @@ export interface DistillLogEntry {
   facts?: number
   duplicates?: number
   skipped?: number
+  /** How many stored quotes had to be replaced because the model paraphrased. */
+  quotesReplaced?: number
+  /** Facts retired by the nightly reconciliation. */
+  retired?: number
+  /** Facts a reconciliation call was shown. */
+  reviewed?: number
   tokens?: { in: number; out: number }
   ms?: number
   ok: boolean

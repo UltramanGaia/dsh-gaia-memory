@@ -135,6 +135,26 @@ export function renderWindow(
   return { text: lines.join('\n'), truncated }
 }
 
+/**
+ * Index a rendered window by the event sequence each line came from.
+ *
+ * Distillation quotes a fragment as evidence, and that quote is only worth
+ * storing if it is verbatim. Re-reading the rendered window is the cheapest way
+ * to check: the text is already assembled, and a line carries its own sequence.
+ * @param text - a window rendered by {@link renderEntry}.
+ * @returns the line text per sequence.
+ */
+export function linesBySeq(text: string): Map<number, string> {
+  const lines = new Map<number, string>()
+  for (const line of text.split('\n')) {
+    const match = /^\[[UAT] #(\d+)\] (.*)$/.exec(line)
+    if (match === null) continue
+    const seq = Number(match[1])
+    if (Number.isSafeInteger(seq)) lines.set(seq, (match[2] ?? '').trim())
+  }
+  return lines
+}
+
 /** Bounded, incrementally filled conversation buffer for one session. */
 export class TranscriptBuffer {
   private readonly entries: TranscriptEntry[] = []

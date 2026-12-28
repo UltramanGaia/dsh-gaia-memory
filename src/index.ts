@@ -457,7 +457,7 @@ export function apply(ctx: Context, row: ConfigValue): void {
       await state.saveNightly({
         lastRunAt: new Date().toISOString(),
         lastRunDay: today,
-        summary: `scopes=${summary.scopes} compressed=${summary.compressed} pruned=${summary.pruned} dropped=${summary.dropped} archived=${summary.archived} backfilled=${summary.backfilled} +facts=${summary.factsBackfilled} promoted=${summary.promoted} facts=${summary.facts}`,
+        summary: `scopes=${summary.scopes} compressed=${summary.compressed} pruned=${summary.pruned} dropped=${summary.dropped} archived=${summary.archived} reviewed=${summary.reviewed} retired=${summary.retired} backfilled=${summary.backfilled} +facts=${summary.factsBackfilled} promoted=${summary.promoted} facts=${summary.facts}`,
       })
       injector.invalidate()
       void injector.refresh(null).catch(() => undefined)

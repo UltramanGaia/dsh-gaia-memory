@@ -26,6 +26,7 @@ import type { KeyedQueue } from '../queue.ts'
 import type { GapRange, StateStore } from '../state.ts'
 import { appendToTopic, normalizeTopicPath } from '../store.ts'
 import type { WalkBounds } from '../store.ts'
+import { linesBySeq } from '../transcript.ts'
 import type { TranscriptBuffer, TranscriptWindow } from '../transcript.ts'
 import { collectAnswer, oneShot } from './llm.ts'
 import type { LlmStream } from './llm.ts'
@@ -113,14 +114,71 @@ export function detectGap(cursor: number, oldest: number): GapRange | undefined 
   return { from: cursor + 1, to: oldest - 1 }
 }
 
-/** Group validated proposals by the topic file they belong to. */
-function groupByTopic(facts: readonly ProposedFact[]): Map<string, ProposedFact[]> {
-  const groups = new Map<string, ProposedFact[]>()
-  for (const fact of facts) {
-    const rel = normalizeTopicPath(fact.topic, fact.title)
+/** Longest verbatim excerpt stored when the model supplied no usable quote. */
+const EXCERPT_LIMIT = 80
+
+/** Fold text to the shape used for quote containment. */
+function foldForMatch(text: string): string {
+  return text.replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase()
+}
+
+/**
+ * Verify the evidence a proposal cites.
+ *
+ * A stored quote is a claim about what was said. If the model paraphrased, the
+ * quote would be the one part of a fact that looks like evidence but cannot be
+ * checked — so a quote that is not verbatim is replaced with a real excerpt of
+ * the cited line, and a citation whose line is gone loses its quote entirely.
+ * @param claimed - the model's quote, when it supplied one.
+ * @param actual - the rendered text of the cited event.
+ * @returns the quote to store, and whether it had to be replaced.
+ */
+export function verifyQuote(
+  claimed: string | undefined,
+  actual: string | undefined,
+): { quote: string | undefined; replaced: boolean } {
+  if (actual === undefined || actual.length === 0) return { quote: undefined, replaced: claimed !== undefined }
+  const excerpt = actual.length <= EXCERPT_LIMIT ? actual : `${actual.slice(0, EXCERPT_LIMIT)}…`
+  if (claimed === undefined || claimed.length === 0) return { quote: excerpt, replaced: false }
+  const folded = foldForMatch(claimed)
+  // Very short quotes match almost anything; they carry no evidentiary value.
+  if (folded.length >= 8 && foldForMatch(actual).includes(folded)) return { quote: claimed, replaced: false }
+  return { quote: excerpt, replaced: true }
+}
+
+/** Openings that mark a statement as being about the user's instruction. */
+const NARRATION_OPENING = /^用户(决定|选择|要求|同意|确认|让|希望|指示|说)/
+/** Words that mark a statement as being about this run rather than the world. */
+const TASK_MARKER = /本次|这一轮|这轮|一次做完|接下来|已经完成|开始做|让我|按顺序|方案[A-Za-z0-9]|选项/
+
+/**
+ * Decide whether a claim narrates the work rather than stating knowledge.
+ *
+ * Both signals must be present: a statement about the user's instruction *and*
+ * about this particular run. That combination is what makes a fact expire the
+ * moment the task ends, while "用户要求所有回复用中文" survives — it is an
+ * instruction, but not about one run.
+ * @param claim - the proposed fact.
+ * @returns true when the claim should be dropped as task narration.
+ */
+export function isTaskNarration(claim: string): boolean {
+  return NARRATION_OPENING.test(claim) && TASK_MARKER.test(claim)
+}
+
+/** One proposal paired with the quote that survived verification. */
+interface KeptFact {
+  fact: ProposedFact
+  quote: string | undefined
+}
+
+/** Group verified proposals by the topic file they belong to. */
+function groupByTopic(kept: readonly KeptFact[]): Map<string, KeptFact[]> {
+  const groups = new Map<string, KeptFact[]>()
+  for (const entry of kept) {
+    const rel = normalizeTopicPath(entry.fact.topic, entry.fact.title)
     const bucket = groups.get(rel)
-    if (bucket === undefined) groups.set(rel, [fact])
-    else bucket.push(fact)
+    if (bucket === undefined) groups.set(rel, [entry])
+    else bucket.push(entry)
   }
   return groups
 }
@@ -216,26 +274,36 @@ export async function distillWindow(
   }
 
   const denied = deps.config.denyContains
+  const evidence = linesBySeq(window.text)
+  let quotesReplaced = 0
   const kept = parsed.facts
     .filter(fact => !denied.some(needle => fact.claim.toLowerCase().includes(needle.toLowerCase())))
+    .filter(fact => !(deps.config.distill.dropNarration && isTaskNarration(fact.claim)))
     .slice(0, deps.config.distill.maxFactsPerRun)
+    .map((fact) => {
+      const verified = verifyQuote(fact.quote, evidence.get(fact.seq))
+      if (verified.replaced) quotesReplaced += 1
+      return { fact, quote: verified.quote }
+    })
   const skipped = parsed.facts.length - kept.length
 
   let written = 0
   let duplicates = 0
   if (kept.length > 0) {
     await deps.queue.run(project.dir, async () => {
-      for (const [rel, facts] of groupByTopic(kept)) {
+      for (const [rel, entries] of groupByTopic(kept)) {
+        const facts = entries.map(entry => entry.fact)
+        const outcomes = entries
         const outcome = await appendToTopic(
           project.dir,
           rel,
           { title: facts[0]?.title ?? rel, tags: [...new Set(facts.flatMap(fact => fact.tags))] },
-          facts.map(fact => ({
+          outcomes.map(({ fact, quote }) => ({
             text: fact.claim,
             confidence: fact.confidence,
             session: sessionId,
             seq: fact.seq,
-            ...(fact.quote === undefined ? {} : { quote: fact.quote }),
+            ...(quote === undefined ? {} : { quote }),
             // A recovered fact must say so: it was written today about a
             // conversation that may be days old.
             ...(options.origin === 'backfill'
@@ -265,6 +333,7 @@ export async function distillWindow(
     facts: written,
     duplicates,
     skipped,
+    ...(quotesReplaced === 0 ? {} : { quotesReplaced }),
     tokens: { in: answer.tokens.in, out: answer.tokens.out },
     ms: Date.now() - startedAt,
     ok: true,

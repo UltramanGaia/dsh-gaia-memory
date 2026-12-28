@@ -12,11 +12,13 @@
  *    facts into fewer while preserving anchors and provenance.
  * 3. **Archive** project topics that were never surfaced anywhere once they are
  *    old enough, so unused memory costs nothing on every request.
- * 4. **Back-fill** event ranges the live feed never saw, by re-reading stored
+ * 4. **Reconcile** the facts against each other: retire what a later fact
+ *    replaced, what stopped being true, and what says the same thing twice.
+ * 5. **Back-fill** event ranges the live feed never saw, by re-reading stored
  *    logs through `ctx.sessionQuery`.
- * 5. **Promote** experience that recurs across projects into `global/`. This is
+ * 6. **Promote** experience that recurs across projects into `global/`. This is
  *    the only door to shared knowledge in the whole plugin.
- * 6. **Rebuild** every index that changed.
+ * 7. **Rebuild** every index that changed.
  *
  * @module dsh-gaia-memory/distill/nightly
  */
@@ -33,8 +35,9 @@ import type { ScannedTopic, WalkBounds } from '../store.ts'
 import type { Fact, TopicDoc } from '../topic.ts'
 import type { UsageJournal } from '../usage.ts'
 import { runBackfill } from './backfill.ts'
+import { reconcileScope } from './reconcile.ts'
 import type { SessionLogReader } from './backfill.ts'
-import { collectAnswer, oneShot } from './llm.ts'
+import { collectAnswer, JSON_RETRY_SUFFIX, oneShot } from './llm.ts'
 import type { LlmStream } from './llm.ts'
 import type { ProjectTarget } from './session.ts'
 import { BUILTIN_NIGHTLY_COMPRESS, BUILTIN_NIGHTLY_PROMOTE, fillTemplate, loadPrompt } from './prompt.ts'
@@ -86,6 +89,10 @@ export interface NightlySummary {
   promoted: number
   /** Topics moved out of the active tree because they were never surfaced. */
   archived: number
+  /** Standing facts the reconciliation reviewed. */
+  reviewed: number
+  /** Facts retired because they were superseded, outdated, or duplicated. */
+  retired: number
   /** Gap chunks distilled from stored logs. */
   backfilled: number
   /** Facts recovered by the back-fill. */
@@ -313,7 +320,23 @@ async function compressTopic(
     return error instanceof Error ? error.message : String(error)
   }
 
-  const parsed = parseCompressAnswer(answer.text, new Set(standing.map(fact => fact.anchor)))
+  const known = new Set(standing.map(fact => fact.anchor))
+  let parsed = parseCompressAnswer(answer.text, known)
+  if (!parsed.ok && !answer.truncated && !deps.signal.aborted) {
+    try {
+      const retry = await collectAnswer(deps.llm, {
+        provider: deps.model.provider,
+        model: deps.model.model,
+        system: '你是一个只输出 JSON 的记忆压缩器。',
+        messages: oneShot(prompt + JSON_RETRY_SUFFIX, '你是一个只输出 JSON 的记忆压缩器。'),
+        maxTokens: 2048,
+        signal: deps.signal,
+      })
+      parsed = parseCompressAnswer(retry.text, known)
+    } catch {
+      // The original failure stands.
+    }
+  }
   if (!parsed.ok) return parsed.error
 
   const changed = applyCompression(topic.doc, parsed.facts, now.toISOString())
@@ -336,6 +359,8 @@ export async function runNightly(deps: NightlyDeps, now = new Date()): Promise<N
     dropped: 0,
     promoted: 0,
     archived: 0,
+    reviewed: 0,
+    retired: 0,
     backfilled: 0,
     factsBackfilled: 0,
     facts: 0,
@@ -402,6 +427,32 @@ export async function runNightly(deps: NightlyDeps, now = new Date()): Promise<N
       continue
     }
     summary.compressed += 1
+  }
+
+  if (config.reconcile) {
+    for (const scope of scopes) {
+      if (deps.signal.aborted) break
+      const report = await reconcileScope(
+        {
+          config: deps.config,
+          paths: deps.paths,
+          state: deps.state,
+          queue: deps.queue,
+          bounds: deps.bounds,
+          llm: deps.llm,
+          model: deps.model,
+          warn: deps.warn,
+          signal: deps.signal,
+        },
+        scope.dir,
+        scope.kind,
+        scope.label,
+        now,
+      )
+      summary.reviewed += report.reviewed
+      summary.retired += report.retired + report.duplicates
+      summary.failures.push(...report.failures)
+    }
   }
 
   if (deps.query !== undefined && deps.projectOf !== undefined && config.backfill) {

@@ -250,3 +250,60 @@ export function parsePromoteAnswer(raw: string): PromoteOutcome {
   }
   return { ok: true, facts }
 }
+
+/** One fact the reconciliation wants taken out of circulation. */
+export interface RetireOp {
+  /** Anchor of the fact to retire. */
+  anchor: string
+  /** Anchor of the fact that replaces it, when one does. */
+  by?: string
+  /** Why it no longer stands. */
+  why: string
+}
+
+/** Outcome of reading one reconciliation answer. */
+export type ReconcileOutcome =
+  | { ok: true; ops: RetireOp[] }
+  | { ok: false; error: string }
+
+/** Most retirements one reconciliation call may return. */
+const MAX_RETIRE = 20
+
+/**
+ * Parse and validate a reconciliation answer.
+ *
+ * Every anchor must already exist and each retired fact may be named once. A
+ * fabricated anchor rejects the whole answer: unlike a claim, a retirement acts
+ * on knowledge that is already stored, so acting on an unverified map is worse
+ * than skipping the night.
+ * @param raw - the model's raw text.
+ * @param knownAnchors - anchors present in the scope.
+ * @returns the validated operations, or the reason the answer was unusable.
+ */
+export function parseReconcileAnswer(raw: string, knownAnchors: ReadonlySet<string>): ReconcileOutcome {
+  const object = extractObject(raw)
+  if (object === undefined) return { ok: false, error: 'answer contained no JSON object' }
+  const list = object['retire']
+  if (!Array.isArray(list)) return { ok: false, error: 'answer has no retire array' }
+
+  const seen = new Set<string>()
+  const ops: RetireOp[] = []
+  for (const entry of list.slice(0, MAX_RETIRE)) {
+    if (typeof entry !== 'object' || entry === null) return { ok: false, error: 'entry was not an object' }
+    const record = entry as Record<string, unknown>
+    const anchor = stringOf(record['anchor'])
+    if (!knownAnchors.has(anchor)) return { ok: false, error: `unknown anchor ${JSON.stringify(anchor)}` }
+    if (seen.has(anchor)) return { ok: false, error: `anchor ${anchor} appeared twice` }
+    seen.add(anchor)
+    const by = stringOf(record['by'])
+    if (by.length > 0) {
+      if (by === anchor) return { ok: false, error: `anchor ${anchor} replaced itself` }
+      if (!knownAnchors.has(by)) return { ok: false, error: `unknown replacement ${JSON.stringify(by)}` }
+    }
+    const why = stringOf(record['why'])
+    // Retiring without a named replacement needs an explicit reason.
+    if (by.length === 0 && why.length === 0) return { ok: false, error: `anchor ${anchor} retired without a reason` }
+    ops.push(by.length > 0 ? { anchor, by, why } : { anchor, why })
+  }
+  return { ok: true, ops }
+}

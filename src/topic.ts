@@ -203,6 +203,26 @@ export interface MergeResult {
 }
 
 /**
+ * Mark one fact as no longer standing, recording why.
+ *
+ * Retirement is never deletion: the fact keeps its text behind a strikethrough
+ * and gains a provenance note naming what replaced it. The nightly prune
+ * eventually removes it, which gives a wrong fact a lifetime long enough to be
+ * noticed and short enough not to be permanent.
+ * @param doc - the document to update in place.
+ * @param anchor - anchor of the fact to retire.
+ * @param note - why it no longer stands, e.g. `被 ^f-abc123 推翻`.
+ * @returns whether a fact was retired.
+ */
+export function retireFact(doc: TopicDoc, anchor: string, note: string): boolean {
+  const fact = doc.facts.find(entry => entry.anchor === anchor)
+  if (fact === undefined || fact.superseded) return false
+  fact.superseded = true
+  fact.provenance = fact.provenance.length > 0 ? `${fact.provenance} · ${note}` : note
+  return true
+}
+
+/**
  * Append facts that the document does not already state.
  *
  * Equality is on normalized claim text, so rewording punctuation or spacing
