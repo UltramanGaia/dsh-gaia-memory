@@ -28,7 +28,7 @@ import { appendToTopic, normalizeTopicPath } from '../store.ts'
 import type { WalkBounds } from '../store.ts'
 import { linesBySeq } from '../transcript.ts'
 import type { TranscriptBuffer, TranscriptWindow } from '../transcript.ts'
-import { collectAnswer, oneShot } from './llm.ts'
+import { collectJson } from './llm.ts'
 import type { LlmStream } from './llm.ts'
 import { fillTemplate, BUILTIN_SESSION_DISTILL, loadPrompt } from './prompt.ts'
 import { citedSeqs, parseDistillAnswer } from './protocol.ts'
@@ -102,6 +102,15 @@ export type SessionDistillResult =
 
 /** Byte bound for the topic index embedded in the prompt. */
 const INDEX_BUDGET = 6_000
+
+/** The JSON shape a distillation answer must have, quoted back when repairing. */
+const DISTILL_FORMAT = [
+  '{"facts":[{"claim":"一句陈述","topic":"主题名","title":"主题名","tags":["tag"],"confidence":"stated|observed|inferred","seq":42,"quote":"逐字原话"}]}',
+  '',
+  '- seq 必须是会话文本里真实出现的 #数字。',
+  '- quote 必须逐字来自该行；可以省略。',
+  '- 没有值得记的内容就输出 {"facts":[]}。',
+].join('\n')
 
 /**
  * Identify the events a window cannot see.
@@ -225,18 +234,25 @@ export async function distillWindow(
       '输出过长会被截断、导致整次提炼作废。宁可少而准。',
   ].join('\n')
 
-  let answer
-  try {
-    answer = await collectAnswer(deps.llm, {
-      provider: deps.model.provider,
-      model: deps.model.model,
-      system: '你是一个只输出 JSON 的记忆提炼器。',
-      messages: oneShot(prompt, '你是一个只输出 JSON 的记忆提炼器。'),
-      maxTokens: deps.config.distill.maxTokens,
-      signal: deps.signal,
-    })
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error)
+  const outcome = await collectJson({
+    llm: deps.llm,
+    provider: deps.model.provider,
+    model: deps.model.model,
+    system: '你是一个只输出 JSON 的记忆提炼器。',
+    prompt,
+    maxTokens: deps.config.distill.maxTokens,
+    signal: deps.signal,
+    formatHint: DISTILL_FORMAT,
+    parse: (raw) => {
+      const parsed = parseDistillAnswer(raw, citedSeqs(window.text))
+      return parsed.ok ? { ok: true, value: parsed.facts } : { ok: false, error: parsed.error }
+    },
+  })
+  if (!outcome.ok) {
+    // A provider failure or a cut-off answer is worth another run; a model that
+    // still answered the wrong shape after a repair pass is not.
+    const retryable = outcome.kind === 'provider' || outcome.truncated
+    const failure = `${outcome.error ?? 'unknown'}${outcome.truncated ? ' (answer truncated at maxTokens)' : ''}`
     await deps.state.appendLog({
       at: now,
       kind: 'session',
@@ -245,34 +261,15 @@ export async function distillWindow(
       project: project.slug,
       range: [options.cursor, window.toSeq],
       ...(options.gap === undefined ? {} : { gap: [options.gap.from, options.gap.to] as [number, number] }),
-      ok: false,
-      error: message,
-      ms: Date.now() - startedAt,
-    })
-    return { status: 'failed', facts: 0, duplicates: 0, skipped: 0, error: message, retryable: true }
-  }
-
-  const parsed = parseDistillAnswer(answer.text, citedSeqs(window.text))
-  if (!parsed.ok) {
-    // A truncated answer is a size problem, not a bad answer: it is worth
-    // retrying rather than being written off for good.
-    const failure = answer.truncated ? `${parsed.error} (answer truncated at maxTokens)` : parsed.error
-    await deps.state.appendLog({
-      at: now,
-      kind: 'session',
-      origin: options.origin,
-      session: sessionId,
-      project: project.slug,
-      range: [options.cursor, window.toSeq],
-      ...(options.gap === undefined ? {} : { gap: [options.gap.from, options.gap.to] as [number, number] }),
-      tokens: { in: answer.tokens.in, out: answer.tokens.out },
+      tokens: outcome.tokens,
       ok: false,
       error: failure,
       ms: Date.now() - startedAt,
     })
-    return { status: 'failed', facts: 0, duplicates: 0, skipped: 0, error: failure, retryable: answer.truncated }
+    return { status: 'failed', facts: 0, duplicates: 0, skipped: 0, error: failure, retryable }
   }
 
+  const parsed = { facts: outcome.value ?? [] }
   const denied = deps.config.denyContains
   const evidence = linesBySeq(window.text)
   let quotesReplaced = 0
@@ -334,7 +331,7 @@ export async function distillWindow(
     duplicates,
     skipped,
     ...(quotesReplaced === 0 ? {} : { quotesReplaced }),
-    tokens: { in: answer.tokens.in, out: answer.tokens.out },
+    tokens: outcome.tokens,
     ms: Date.now() - startedAt,
     ok: true,
   })

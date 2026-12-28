@@ -83,6 +83,8 @@ export interface DistillLogEntry {
   retired?: number
   /** Facts a reconciliation call was shown. */
   reviewed?: number
+  /** Model calls spent, including repair attempts. */
+  attempts?: number
   tokens?: { in: number; out: number }
   ms?: number
   ok: boolean

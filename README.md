@@ -100,6 +100,7 @@ Patch row (`cordis.patch.yml`):
 - **A gap that fails three times is dropped**, and a session with no recorded working directory can never be back-filled. A session whose log was never flushed cannot be recovered either — the log itself does not exist.
 - **`debug: true` writes `log/debug.jsonl`** with every lifecycle decision, which is how to answer "why is my memory empty".
 - **No secret redaction.** `denyContains` is an opt-in substring list and is empty by default.
+- **Model answers are repaired, not just retried.** When a pass answers in prose, its own words are fed back with the required schema and a "convert this, do not rethink" instruction; when the answer was cut off, the token bound doubles instead. Measured on one library: 2 of 4 batches failing became 0 of 6.
 - **Paraphrase deduplication depends on the model.** A deterministic pass only merges near-verbatim repeats, because a looser threshold would merge facts that merely share a subject.
 - **Task narration is filtered heuristically.** A claim that both narrates the user's instruction and points at this run is dropped; `distill.dropNarration: false` turns that off.
 - **Usage means "surfaced", not "read".** `log/usage.jsonl` records which topics an injected index listed; the model's own file reads are not observable, so archival uses the weaker signal.

@@ -30,11 +30,20 @@ import { scanScope, writeTopic } from '../store.ts'
 import type { ScannedTopic, WalkBounds } from '../store.ts'
 import { retireFact } from '../topic.ts'
 import type { TopicDoc } from '../topic.ts'
-import { collectAnswer, JSON_RETRY_SUFFIX, oneShot } from './llm.ts'
+import { collectJson } from './llm.ts'
 import type { LlmStream } from './llm.ts'
 import { BUILTIN_NIGHTLY_RECONCILE, fillTemplate, loadPrompt } from './prompt.ts'
 import { parseReconcileAnswer } from './protocol.ts'
 import type { RetireOp } from './protocol.ts'
+
+/** The JSON shape a reconciliation answer must have, quoted back when repairing. */
+const RECONCILE_FORMAT = [
+  '{"retire":[{"anchor":"f-aaaaaa","by":"f-bbbbbb","why":"一句话说明为什么旧的失效"}]}',
+  '',
+  '- anchor 必须来自给定列表；by 也必须来自给定列表，且不能等于 anchor。',
+  '- 没有 by 时必须写 why。',
+  '- 没有需要退役的就输出 {"retire":[]}。',
+].join('\n')
 
 /** Similarity at which two claims are treated as one statement. */
 const DUPLICATE_THRESHOLD = 0.82
@@ -270,68 +279,41 @@ export async function reconcileScope(
       facts: rendered.join('\n'),
     })
 
-    let answer
-    try {
-      answer = await collectAnswer(deps.llm, {
-        provider: deps.model.provider,
-        model: deps.model.model,
-        system: '你是一个只输出 JSON 的记忆一致性核查器。',
-        messages: oneShot(prompt, '你是一个只输出 JSON 的记忆一致性核查器。'),
-        maxTokens: 2048,
-        signal: deps.signal,
-      })
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error)
-      await deps.state.appendLog({
-        at: nowIso,
-        kind: 'reconcile',
-        project: scopeDir,
-        reviewed: batch.length,
-        ok: false,
-        error: `${label}: ${message}`,
-      })
-      report.failures.push(`${label}: ${message}`)
-      continue
-    }
-
-    let parsed = parseReconcileAnswer(answer.text, known)
-    if (!parsed.ok && !answer.truncated && !deps.signal.aborted) {
-      // One corrective retry: a nightly pass has no second attempt until tomorrow.
-      try {
-        const retry = await collectAnswer(deps.llm, {
-          provider: deps.model.provider,
-          model: deps.model.model,
-          system: '你是一个只输出 JSON 的记忆一致性核查器。',
-          messages: oneShot(prompt + JSON_RETRY_SUFFIX, '你是一个只输出 JSON 的记忆一致性核查器。'),
-          maxTokens: 2048,
-          signal: deps.signal,
-        })
-        answer = { text: retry.text, tokens: { in: answer.tokens.in + retry.tokens.in, out: answer.tokens.out + retry.tokens.out }, truncated: retry.truncated }
-        parsed = parseReconcileAnswer(answer.text, known)
-      } catch {
-        // The original failure stands.
-      }
-    }
-    const failure = parsed.ok
-      ? undefined
-      : `${label}: ${parsed.error}${answer.truncated ? '（回答被 maxTokens 截断）' : ''}`
+    const outcome = await collectJson({
+      llm: deps.llm,
+      provider: deps.model.provider,
+      model: deps.model.model,
+      system: '你是一个只输出 JSON 的记忆一致性核查器。',
+      prompt,
+      maxTokens: 2048,
+      signal: deps.signal,
+      formatHint: RECONCILE_FORMAT,
+      parse: (raw) => {
+        const parsed = parseReconcileAnswer(raw, known)
+        return parsed.ok ? { ok: true, value: parsed.ops } : { ok: false, error: parsed.error }
+      },
+    })
     // Apply before journaling so the line reports what this batch did, not the
     // running total it started from.
-    const applied = parsed.ok && parsed.ops.length > 0
-      ? await retire(deps, scopeDir, kind, topics, parsed.ops, nowIso)
+    const applied = outcome.ok && (outcome.value?.length ?? 0) > 0
+      ? await retire(deps, scopeDir, kind, topics, outcome.value ?? [], nowIso)
       : 0
     report.retired += applied
+    const failure = outcome.ok
+      ? undefined
+      : `${label}: ${outcome.error}${outcome.truncated ? '（回答被 maxTokens 截断）' : ''}`
     await deps.state.appendLog({
       at: nowIso,
       kind: 'reconcile',
       project: scopeDir,
       reviewed: batch.length,
       retired: applied,
-      tokens: { in: answer.tokens.in, out: answer.tokens.out },
-      ok: parsed.ok,
+      attempts: outcome.attempts,
+      tokens: outcome.tokens,
+      ok: outcome.ok,
       ...(failure === undefined ? {} : { error: failure }),
     })
-    if (!parsed.ok) report.failures.push(failure ?? 'unknown')
+    if (!outcome.ok) report.failures.push(failure ?? 'unknown')
   }
   return report
 }

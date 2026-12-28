@@ -37,7 +37,7 @@ import type { UsageJournal } from '../usage.ts'
 import { runBackfill } from './backfill.ts'
 import { reconcileScope } from './reconcile.ts'
 import type { SessionLogReader } from './backfill.ts'
-import { collectAnswer, JSON_RETRY_SUFFIX, oneShot } from './llm.ts'
+import { collectJson } from './llm.ts'
 import type { LlmStream } from './llm.ts'
 import type { ProjectTarget } from './session.ts'
 import { BUILTIN_NIGHTLY_COMPRESS, BUILTIN_NIGHTLY_PROMOTE, fillTemplate, loadPrompt } from './prompt.ts'
@@ -206,6 +206,22 @@ export function nightlyScopes(paths: LibraryPaths): NightlyScope[] {
   return scopes
 }
 
+/** The JSON shape a compaction answer must have, quoted back when repairing. */
+const COMPRESS_FORMAT = [
+  '{"facts":[{"anchor":"f-a1b2c3","text":"压缩后的陈述","superseded":false,"mergedAnchors":["f-d4e5f6"]}]}',
+  '',
+  '- anchor 必须来自给定列表，不能重复。',
+  '- 合并时保留一条的锚点，被吸收的放进 mergedAnchors。',
+  '- 至少保留 1 条。',
+].join('\n')
+
+/** The JSON shape a promotion answer must have, quoted back when repairing. */
+const PROMOTE_FORMAT = [
+  '{"facts":[{"claim":"通用陈述","title":"简短主题名","tags":["tag"]}]}',
+  '',
+  '- 最多 2 条；没有值得晋升的就输出 {"facts":[]}。',
+].join('\n')
+
 /** Most promotion model calls one night may spend. */
 const MAX_PROMOTION_CALLS = 3
 
@@ -245,26 +261,25 @@ async function promoteBucket(deps: NightlyDeps, bucket: PromotionBucket, now: Da
     facts: bucket.entries.map(entry => `- [${entry.project}] ${entry.claim}`).join('\n'),
   })
 
-  let answer
-  try {
-    answer = await collectAnswer(deps.llm, {
-      provider: deps.model.provider,
-      model: deps.model.model,
-      system: '你是一个只输出 JSON 的记忆晋升判定器。',
-      messages: oneShot(prompt, '你是一个只输出 JSON 的记忆晋升判定器。'),
-      maxTokens: 1024,
-      signal: deps.signal,
-    })
-  } catch (error: unknown) {
-    deps.warn(error)
+  const outcome = await collectJson({
+    llm: deps.llm,
+    provider: deps.model.provider,
+    model: deps.model.model,
+    system: '你是一个只输出 JSON 的记忆晋升判定器。',
+    prompt,
+    maxTokens: 1024,
+    signal: deps.signal,
+    formatHint: PROMOTE_FORMAT,
+    parse: (raw) => {
+      const parsed = parsePromoteAnswer(raw)
+      return parsed.ok ? { ok: true, value: parsed.facts } : { ok: false, error: parsed.error }
+    },
+  })
+  if (!outcome.ok) {
+    deps.warn(`promotion for tag ${bucket.tag}: ${outcome.error ?? 'unknown'}`)
     return 0
   }
-
-  const parsed = parsePromoteAnswer(answer.text)
-  if (!parsed.ok) {
-    deps.warn(`promotion for tag ${bucket.tag}: ${parsed.error}`)
-    return 0
-  }
+  const parsed = { facts: outcome.value ?? [] }
   const date = now.toISOString().slice(0, 10)
   let written = 0
   for (const fact of parsed.facts) {
@@ -306,39 +321,23 @@ async function compressTopic(
     tags: topic.doc.tags.join(', '),
   })
 
-  let answer
-  try {
-    answer = await collectAnswer(deps.llm, {
-      provider: deps.model.provider,
-      model: deps.model.model,
-      system: '你是一个只输出 JSON 的记忆压缩器。',
-      messages: oneShot(prompt, '你是一个只输出 JSON 的记忆压缩器。'),
-      maxTokens: 2048,
-      signal: deps.signal,
-    })
-  } catch (error: unknown) {
-    return error instanceof Error ? error.message : String(error)
-  }
-
   const known = new Set(standing.map(fact => fact.anchor))
-  let parsed = parseCompressAnswer(answer.text, known)
-  if (!parsed.ok && !answer.truncated && !deps.signal.aborted) {
-    try {
-      const retry = await collectAnswer(deps.llm, {
-        provider: deps.model.provider,
-        model: deps.model.model,
-        system: '你是一个只输出 JSON 的记忆压缩器。',
-        messages: oneShot(prompt + JSON_RETRY_SUFFIX, '你是一个只输出 JSON 的记忆压缩器。'),
-        maxTokens: 2048,
-        signal: deps.signal,
-      })
-      parsed = parseCompressAnswer(retry.text, known)
-    } catch {
-      // The original failure stands.
-    }
-  }
-  if (!parsed.ok) return parsed.error
-
+  const outcome = await collectJson({
+    llm: deps.llm,
+    provider: deps.model.provider,
+    model: deps.model.model,
+    system: '你是一个只输出 JSON 的记忆压缩器。',
+    prompt,
+    maxTokens: 2048,
+    signal: deps.signal,
+    formatHint: COMPRESS_FORMAT,
+    parse: (raw) => {
+      const parsed = parseCompressAnswer(raw, known)
+      return parsed.ok ? { ok: true, value: parsed.facts } : { ok: false, error: parsed.error }
+    },
+  })
+  if (!outcome.ok || outcome.value === undefined) return outcome.error ?? 'unusable answer'
+  const parsed = { facts: outcome.value }
   const changed = applyCompression(topic.doc, parsed.facts, now.toISOString())
   if (!changed) return undefined
   await writeTopic(scope.dir, topic.rel, topic.doc, scope.kind)
