@@ -1,0 +1,7 @@
+# dsh-gaia-memory bundle patch: inserts the plugin row into the profile roster.
+# The plugin reads and writes a markdown memory folder and mounts its index into
+# every request as a system prompt section. Override `root` to move the library.
+- insert:
+    - id: gaia-memory
+      name: dsh-gaia-memory
+      config: {}

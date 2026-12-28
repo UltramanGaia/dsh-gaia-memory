@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Gaia 记忆",
+    "description": "以 markdown 目录存放的长期记忆：通用知识加每个项目一个目录，会话停止时后台提炼，每晚压缩收敛。",
+    "detail": "docs/DETAIL.md"
+  }
+}

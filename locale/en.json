@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Gaia memory",
+    "description": "Long-term memory kept as a markdown folder: shared knowledge plus one directory per project, distilled in the background when a session stops and compacted every night.",
+    "detail": "docs/DETAIL.md"
+  }
+}
