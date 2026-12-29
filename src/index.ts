@@ -406,7 +406,18 @@ export function apply(ctx: Context, row: ConfigValue): void {
     const now = new Date()
     const today = dayKey(now, zone)
     const recorded = await state.loadNightly()
-    if (!isDue(now, zone, config.nightly.at, recorded.lastRunDay)) return
+    const due = isDue(now, zone, config.nightly.at, recorded.lastRunDay)
+    // "Nightly did not run" has three indistinguishable causes without this line:
+    // the slot has not arrived, it already ran today, or the pass is disabled.
+    trace('nightly-check', {
+      zone,
+      at: config.nightly.at,
+      today,
+      lastRunDay: recorded.lastRunDay ?? null,
+      due,
+      target: todayTarget(now, zone, config.nightly.at).toISOString(),
+    })
+    if (!due) return
     // With catch-up off, a slot missed by more than the window is simply skipped.
     const target = todayTarget(now, zone, config.nightly.at)
     if (!config.nightly.catchUp && now.getTime() - target.getTime() > CATCH_UP_WINDOW_MS) return
