@@ -277,6 +277,10 @@ ctx.systemPrompt.section({
 ### 7.1 调度
 
 - `ctx.interval` 每 10 分钟检查一次是否已过今日 `nightly.at`（默认 `03:30`）。
+
+**`at` 读在你住的时区里，不是进程的时区里。** 这是踩过的坑：宿主跑在 UTC，用户在东八区，`03:30` 被解释成 UTC 03:30，实际在北京时间 11:30 才跑——用户眼里就是"夜间任务从来不跑"。`nightly.timeZone` 现在是个显式配置（IANA 名），默认取进程时区，并在加载时打到日志里，所以错配是看得见的。
+
+一次运行算在哪个"天"，同样按时区当地日期判断：宿主已经是 12-29，而上海还是 12-28 时，去重键必须是上海日期，否则跨过 UTC 零点会多跑一次。
 - 用 `state/nightly.json` 的 `lastRunAt` 判重，避免进程重启后重复跑。
 - 错过（进程当时不在）则在下次启动后的第一个检查点补跑一次，且补跑标记写入日志。
 - 夜间模型独立配置（`nightly.model`），不跟随会话。
@@ -408,7 +412,8 @@ export interface Config {
 
   nightly: {
     enabled: boolean          // true
-    at: string                // "03:30"
+    at: string                // "03:30"，按 timeZone 解释
+    timeZone: string          // IANA 名，默认进程时区；宿主为 UTC 时必须显式设置
     model?: { provider: string; model: string }  // 省略 = nightly.model → distill.model → profile 默认模型
     reconcile: boolean        // true，关闭则不做一致性核查
     reconcileAbove: number    // 8，作用域内至少这么多条事实才核查
@@ -527,6 +532,7 @@ src/
 | M1 能读能写 | 已完成并实测 | 真实会话产出 3 个主题 4 条带出处的事实；下一轮系统提示可见；其他项目目录为空 |
 | M2 能收敛 | 已完成 | 压缩、删除线过期淘汰、空主题删除、索引重建，共 24 项夜间测试 |
 | M3 能跨项目 | 已完成 | 同一 tag 跨 ≥2 个项目才晋升；`promote: false` 可整体关闭 |
+| 调度时区 | 已完成 | `nightly.timeZone`；实测宿主 UTC + 用户 UTC+8 会把 03:30 变成 11:30 |
 | 缺口检测与补提炼 | 已完成 | 接管时登记、提炼时补判；夜间按区间补，切块可续，失败三次放弃 |
 | 一致性核查 | 已完成 | 确定性去重 + 模型核查；退役只划掉、记录被谁取代 |
 | 出处校验 | 已完成 | 引文必须能在被引事件里找到，否则替换为真实原文截断 |
@@ -535,7 +541,7 @@ src/
 | usage 追踪 | 已完成 | `log/usage.jsonl` 记录被注入的主题集合；夜间据此归档从未出现的主题 |
 | 面板 | 未做 | 第一版不含面板；`log/distill.jsonl` 与 `log/usage.jsonl` 是透明度来源 |
 
-测试覆盖 12 个文件 129 项，`pnpm typecheck` 与 `pnpm test` 均通过。
+测试覆盖 13 个文件 139 项，`pnpm typecheck` 与 `pnpm test` 均通过。
 
 实测中发现并修掉的两个缺陷，记在这里以免重犯：
 

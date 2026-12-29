@@ -33,6 +33,7 @@ import type { LlmStream, ProjectTarget } from './distill/session.ts'
 import { IndexInjector } from './inject.ts'
 import { findProjectRoot, libraryPaths, projectDirectory, projectSlug, readConfigOverlay, resolveRoot } from './paths.ts'
 import { KeyedQueue } from './queue.ts'
+import { dayKey, isDue, todayTarget } from './schedule.ts'
 import { StateStore } from './state.ts'
 import { ensureDir } from './store.ts'
 import type { WalkBounds } from './store.ts'
@@ -380,17 +381,8 @@ export function apply(ctx: Context, row: ConfigValue): void {
     },
   })
 
-  /** Local `YYYY-MM-DD` key for the nightly bookkeeping. */
-  const dayKey = (date: Date): string =>
-    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-
-  /** Today's occurrence of the configured wall-clock time. */
-  const tonightOf = (now: Date): Date => {
-    const [hours, minutes] = config.nightly.at.split(':').map(Number)
-    const target = new Date(now)
-    target.setHours(hours ?? 0, minutes ?? 0, 0, 0)
-    return target
-  }
+  const zone = config.nightly.timeZone
+  ctx.logger.info('gaia-memory: nightly pass scheduled for %s in %s', config.nightly.at, zone)
 
   /** The profile's default route, read without depending on its package's types. */
   const defaultRoute = (): { provider: string; model: string } | undefined => {
@@ -412,12 +404,11 @@ export function apply(ctx: Context, row: ConfigValue): void {
   const runNightlyIfDue = async (): Promise<void> => {
     if (!config.nightly.enabled || nightlyRunning) return
     const now = new Date()
-    const today = dayKey(now)
+    const today = dayKey(now, zone)
     const recorded = await state.loadNightly()
-    if (recorded.lastRunDay === today) return
-    const target = tonightOf(now)
-    if (now < target) return
+    if (!isDue(now, zone, config.nightly.at, recorded.lastRunDay)) return
     // With catch-up off, a slot missed by more than the window is simply skipped.
+    const target = todayTarget(now, zone, config.nightly.at)
     if (!config.nightly.catchUp && now.getTime() - target.getTime() > CATCH_UP_WINDOW_MS) return
 
     const route = config.nightly.model ?? config.distill.model ?? defaultRoute()

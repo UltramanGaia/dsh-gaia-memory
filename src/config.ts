@@ -58,8 +58,15 @@ export interface DistillConfig {
 export interface NightlyConfig {
   /** Whether the nightly pass runs at all (default true). */
   enabled?: boolean
-  /** Local wall-clock time, `HH:MM` (default `03:30`). */
+  /** Wall-clock time, `HH:MM` (default `03:30`), read in {@link timeZone}. */
   at?: string
+  /**
+   * IANA zone the time is read in (default: the process's zone).
+   *
+   * Set this whenever the host runs in a different zone than you live in — a
+   * container on UTC would otherwise schedule "nightly" at 11:30 your time.
+   */
+  timeZone?: string
   /** Route used by the nightly pass; omitted follows the profile's default model. */
   model?: ModelRoute
   /** A topic with more facts than this is compressed (default 12). */
@@ -161,6 +168,7 @@ export const Config: z<Config> = z.object({
   nightly: z.object({
     enabled: z.boolean(),
     at: z.string(),
+    timeZone: z.string(),
     model: MODEL_ROUTE,
     compressAbove: z.number(),
     staleDays: z.number(),
@@ -219,6 +227,7 @@ export const DEFAULTS: Defaults = {
   nightly: {
     enabled: true,
     at: '03:30',
+    timeZone: '',
     compressAbove: 12,
     staleDays: 14,
     supersededRetentionDays: 30,
@@ -274,6 +283,24 @@ function positive(value: number, field: string): number {
 function nonNegative(value: number, field: string): number {
   if (!Number.isSafeInteger(value) || value < 0) fail(`${field} must be a non-negative safe integer, got ${String(value)}`)
   return value
+}
+
+/**
+ * Resolve the zone the nightly time is read in.
+ *
+ * An empty value means "whatever zone this process runs in", which is right on a
+ * machine whose clock matches its owner's. It is wrong inside a UTC container,
+ * so the effective zone is logged at load and can be overridden.
+ */
+function resolveTimeZone(value: string): string {
+  if (value.length === 0) return Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'
+  try {
+    // Throws for an unknown zone name.
+    new Intl.DateTimeFormat('en-US', { timeZone: value })
+    return value
+  } catch {
+    fail(`nightly.timeZone is not a known IANA time zone: ${JSON.stringify(value)}`)
+  }
 }
 
 /** Parse and validate an `HH:MM` wall-clock time. */
@@ -335,6 +362,7 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
   positive(distill.idleDelayMs, 'distill.idleDelayMs')
   nonNegative(distill.minTurns, 'distill.minTurns')
   clockTime(nightly.at)
+  const timeZone = resolveTimeZone(nightly.timeZone)
   positive(nightly.compressAbove, 'nightly.compressAbove')
   positive(nightly.staleDays, 'nightly.staleDays')
   positive(nightly.supersededRetentionDays, 'nightly.supersededRetentionDays')
@@ -379,6 +407,7 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
     nightly: {
       enabled: nightly.enabled !== false,
       at: nightly.at,
+      timeZone,
       model: nightlyModel,
       compressAbove: nightly.compressAbove,
       staleDays: nightly.staleDays,

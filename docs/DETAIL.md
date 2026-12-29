@@ -46,6 +46,8 @@
 
 `distill.model` 省略时跟随会话自己的模型；`nightly.model` 省略时依次回落到 `distill.model`、profile 的默认模型。
 
+**`nightly.at` 按 `nightly.timeZone` 解释**（IANA 名，默认取进程时区）。如果宿主跑在 UTC 而你人在东八区，必须显式写 `"timeZone": "Asia/Shanghai"`，否则"凌晨 3:30"会变成你这里的上午 11:30。插件加载时会把实际生效的时区打进日志。
+
 `nightly.promote: false` 会让 `global/` 完全不被写入。`debug: true` 把每个生命周期决策写进 `log/debug.jsonl`——记忆为空时先看这个文件。
 
 ## 定制提炼规则
