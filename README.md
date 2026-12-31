@@ -37,6 +37,14 @@ Retirement is never deletion — the fact is struck through and its provenance n
 
 Duplicate detection is deliberately conservative: character-bigram similarity catches near-verbatim repeats, a model call catches paraphrase. Rewording that a threshold low enough to catch would also merge facts that merely share a subject.
 
+## Compression keeps every fact
+
+Compaction merges and rewrites, but it may not forget. Every standing anchor must be covered — either as a kept fact's anchor or inside its `mergedAnchors`. An answer that silently drops an anchor is rejected whole, because a real case shrank a 45-fact security topic to 4 and lost 23 anchors in one night. To retire a fact, mark it superseded explicitly; absence is not retirement.
+
+## Tag lists are rebuilt
+
+Tags are the bucket key for cross-project promotion, and they were append-only: the SSRF topic carried 41 of them. Once a topic exceeds `nightly.maxTags` (default 8), one model call re-selects the labels that still describe its standing facts, choosing only from the existing vocabulary. Up to `maxTagTopicsPerNight` (default 10) topics are cleaned per night.
+
 ## Quotes are checked
 
 A stored `quote` is a claim about what was said, so it is verified against the cited event: a quote that is not verbatim is replaced with a real excerpt, and the substitution is counted in the journal. This makes a fabricated quotation structurally impossible. It does not prove the quote *supports* the claim — only a reader can judge that.
@@ -80,6 +88,7 @@ Patch row (`cordis.patch.yml`):
     "reconcile": true,
     "backfill": true,
     "maxBackfills": 2,
+    "maxTags": 8,
     "promote": true
   },
   "debug": false

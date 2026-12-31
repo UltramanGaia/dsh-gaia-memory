@@ -103,6 +103,17 @@ describe('parseCompressAnswer', () => {
     expect(outcome.ok).toBe(false)
   })
 
+  it('rejects a result that silently omits an anchor', () => {
+    const outcome = parseCompressAnswer(
+      JSON.stringify({ facts: [{ anchor: 'f-aaaaaa', text: '只剩一条' }] }),
+      known,
+    )
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.error).toContain('dropped 1 anchor')
+    expect(outcome.error).toContain('f-bbbbbb')
+  })
+
   it('rejects an empty result, because compaction may not erase a topic', () => {
     expect(parseCompressAnswer('{"facts":[]}', known)).toEqual({ ok: false, error: 'compaction may not empty a topic' })
   })
@@ -161,7 +172,7 @@ describe('runNightly', () => {
     const { paths, dir, doc, config } = await seeded(3)
     const merged = {
       facts: [
-        { anchor: doc.facts[0]!.anchor, text: '迁移先于备份，由 runner 执行，回滚窗口 30 分钟。', mergedAnchors: [doc.facts[2]!.anchor, doc.facts[3]!.anchor] },
+        { anchor: doc.facts[0]!.anchor, text: '迁移先于备份，由 runner 执行，回滚窗口 30 分钟。', mergedAnchors: [doc.facts[1]!.anchor, doc.facts[2]!.anchor, doc.facts[3]!.anchor] },
       ],
     }
     const summary = await runNightly({
@@ -234,7 +245,7 @@ describe('runNightly', () => {
       state: new StateStore(paths),
       queue: new KeyedQueue(),
       bounds: config.scan,
-      llm: replying({ facts: [{ anchor: (await readTopic(dir, '部署与回滚.md'))!.facts[0]!.anchor, text: '改写', mergedAnchors: [] }] }),
+      llm: replying({ facts: [{ anchor: (await readTopic(dir, '部署与回滚.md'))!.facts[0]!.anchor, text: '改写', mergedAnchors: (await readTopic(dir, '部署与回滚.md'))!.facts.slice(1).map(fact => fact.anchor) }] }),
       model: { provider: 'stub', model: 'stub' },
       warn: () => undefined,
       signal: new AbortController().signal,

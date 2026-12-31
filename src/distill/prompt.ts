@@ -122,7 +122,7 @@ export const BUILTIN_NIGHTLY_COMPRESS = `你是一个记忆压缩器。下面是
 - 合并时，保留其中一条事实的锚点，其余被吸收的锚点放进 mergedAnchors。
 - 只能使用下面出现过的锚点。不要发明新锚点，不要使用没有列出的锚点。
 - 不许添加原文没有的信息。压缩是减少，不是扩充。
-- 与主题无关的、或已经被后续事实取代的，可以直接省略（即不输出它的锚点）。
+- **每一条事实的锚点都必须保留**：要么作为某条压缩后事实的 anchor，要么放进它的 mergedAnchors。不得省略、不得遗漏。想标为失效的内容用 superseded: true 标出，不要不输出。
 - 事实总数至少保留 1 条。如果这个主题只有一条事实且无法压缩，原样返回。
 
 ## 输出格式
@@ -184,10 +184,38 @@ export const BUILTIN_NIGHTLY_PROMOTE = `你在决定某些经验是否该从"单
 `
 
 /** Prompts seeded into `<root>/prompts/` so the built-in rules are editable. */
+/** Built-in nightly tag-cleanup prompt. */
+export const BUILTIN_NIGHTLY_TAGS = `你是一个记忆标签整理器。下面是一个主题的标题、当前标签，以及它仍然有效的全部事实。
+请从当前标签中选出最能概括这些事实的最多 {{max}} 个标签。
+
+## 规则
+
+- 只能从「当前标签」里选，不要发明新的标签。
+- 标签要能概括**当前仍然有效**的事实，已经和这些事实无关的请去掉。
+- 宁少勿滥：2–5 个通常就够了。实在没有合适的可以返回空数组。
+- 不要改动或复述事实，只输出标签。
+
+## 输出格式
+
+只输出一个 JSON 对象，不要解释，不要代码围栏：
+
+{"tags": ["tag-one", "tag-two"]}
+
+## 主题
+
+标题：{{title}}
+当前标签（共 {{count}} 个）：{{tags}}
+
+## 事实
+
+{{facts}}
+`
+
 const SEEDED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
   ['session-distill.md', BUILTIN_SESSION_DISTILL],
   ['nightly-compress.md', BUILTIN_NIGHTLY_COMPRESS],
   ['nightly-promote.md', BUILTIN_NIGHTLY_PROMOTE],
+  ['nightly-tags.md', BUILTIN_NIGHTLY_TAGS],
 ]
 
 /**
@@ -263,3 +291,4 @@ export const BUILTIN_NIGHTLY_RECONCILE = `你在核查一个记忆库内部的�
 
 {{facts}}
 `
+

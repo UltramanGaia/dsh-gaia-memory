@@ -19,7 +19,7 @@ describe('seedPrompts', () => {
   it('writes every built-in on first use', async () => {
     const paths = library()
     const created = await seedPrompts(paths)
-    expect(created.sort()).toEqual(['nightly-compress.md', 'nightly-promote.md', 'session-distill.md'])
+    expect(created.sort()).toEqual(['nightly-compress.md', 'nightly-promote.md', 'nightly-tags.md', 'session-distill.md'])
     expect(readFileSync(join(paths.prompts, 'session-distill.md'), 'utf8')).toBe(BUILTIN_SESSION_DISTILL)
   })
 

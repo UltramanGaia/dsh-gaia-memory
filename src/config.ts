@@ -83,6 +83,10 @@ export interface NightlyConfig {
   reconcileAbove?: number
   /** Most facts one reconciliation call may review (default 120). */
   maxFactsToReview?: number
+  /** A topic with more tags than this gets its tag list rewritten (default 8). */
+  maxTags?: number
+  /** Most topics a single night may re-tag (default 10). */
+  maxTagTopicsPerNight?: number
   /** Whether outstanding gaps are back-filled from stored logs (default true). */
   backfill?: boolean
   /** Most sessions a single night may back-fill (default 2). */
@@ -177,6 +181,8 @@ export const Config: z<Config> = z.object({
     reconcile: z.boolean(),
     reconcileAbove: z.number(),
     maxFactsToReview: z.number(),
+    maxTags: z.number(),
+    maxTagTopicsPerNight: z.number(),
     backfill: z.boolean(),
     maxBackfills: z.number(),
     promote: z.boolean(),
@@ -235,6 +241,8 @@ export const DEFAULTS: Defaults = {
     reconcile: true,
     reconcileAbove: 8,
     maxFactsToReview: 120,
+    maxTags: 8,
+    maxTagTopicsPerNight: 10,
     backfill: true,
     maxBackfills: 2,
     promote: true,
@@ -369,6 +377,8 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
   positive(nightly.pruneAfterDays, 'nightly.pruneAfterDays')
   positive(nightly.reconcileAbove, 'nightly.reconcileAbove')
   positive(nightly.maxFactsToReview, 'nightly.maxFactsToReview')
+  positive(nightly.maxTags, 'nightly.maxTags')
+  positive(nightly.maxTagTopicsPerNight, 'nightly.maxTagTopicsPerNight')
   positive(nightly.maxBackfills, 'nightly.maxBackfills')
   positive(nightly.promoteAfter, 'nightly.promoteAfter')
   positive(nightly.maxTopicsPerNight, 'nightly.maxTopicsPerNight')
@@ -416,6 +426,8 @@ export function resolveConfig(root: string, row: Config, overlayFile?: Record<st
       reconcile: nightly.reconcile !== false,
       reconcileAbove: nightly.reconcileAbove,
       maxFactsToReview: nightly.maxFactsToReview,
+      maxTags: nightly.maxTags,
+      maxTagTopicsPerNight: nightly.maxTagTopicsPerNight,
       backfill: nightly.backfill !== false,
       maxBackfills: nightly.maxBackfills,
       promote: nightly.promote !== false,

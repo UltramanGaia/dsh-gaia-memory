@@ -298,8 +298,11 @@ ctx.systemPrompt.section({
 
 - 合并语义重复的事实
 - 保留的每条事实必须保留原 `^f-` 锚点与出处行
-- 被后续事实取代的，加删除线 `<del>` 并标注推翻者，保留 `nightly.supersededRetentionDays`（默认 30）后才可物理删除
+- **每一条在册事实的锚点都必须被覆盖**：要么成为某条压缩后事实的 anchor，要么进入它的 `mergedAnchors`。代码强制校验，缺一个就拒绝整次压缩（`compaction dropped N anchor(s): ...`）
+- 被后续事实取代的，加删除线 `<del>` 并标注推翻者，保留 `nightly.supersededRetentionDays`（默认 30）天才可物理删除
 - 不得新增窗口内不存在的信息（压缩不是再提炼）
+
+锚点覆盖这一条是补上的漏洞。之前的提示词允许"已被取代的可以省略锚点"，2026-12-31 实测就出现了 `SSRF-安全.md` 从 45 条在册直接压成 4 条、23 个锚点凭空消失——压缩变成了遗忘。现在"标记失效"必须显式写 `superseded: true`，而不是不输出。
 
 单次夜间最多压缩 `nightly.maxTopicsPerNight`（默认 20）个文件，按"最久未压缩"排序。
 
@@ -387,6 +390,19 @@ ctx.systemPrompt.section({
 - **提示词**：明确列为不要记的内容，并给出判断标准"这条事实在一年后还有用吗"。
 - **代码**：`distill.dropNarration`（默认开）。只有当claim **同时**命中"讲述用户指令"的开头（用户决定/要求/选择…）**和**"指向本次执行"的标记（本次/这一轮/一次做完/接下来…）时才丢弃。两个条件同时成立才动手，所以"用户要求所有回复用中文"能活下来——它是指令，但不属于某一次执行。
 
+### 7.7 标签维护（tags）
+
+标签是跨项目晋升的分桶键，但它的写入方式是并集：每条新事实把自己的标签并进主题，只增不减。实测 `SSRF-安全.md` 在十几轮后挂了 41 个标签，等于同时参加 41 个晋升桶。
+
+超过 `nightly.maxTags`（默认 8）的主题会被一次模型调用重选标签：
+
+- 只能从**已有标签**里选，不能发明新标签（未知标签直接拒绝回答）
+- 只看仍然有效的事实；与现状无关的标签去掉
+- 不改 `updated`，不写事实；结果写回主题文件
+- 每晚最多处理 `nightly.maxTagTopicsPerNight`（默认 10）个主题
+
+标签为空是合法的（这个主题确实没有合适标签）。模型答不出、或答案里出现新标签时，保留原标签并记 failure。
+
 ## 8. 配置项
 
 ```ts
@@ -422,6 +438,8 @@ export interface Config {
     reconcile: boolean        // true，关闭则不做一致性核查
     reconcileAbove: number    // 8，作用域内至少这么多条事实才核查
     maxFactsToReview: number  // 120，一次核查最多看多少条
+    maxTags: number           // 8，主题标签超过这个数就重选
+    maxTagTopicsPerNight: number // 10，每晚最多重标几个主题
     backfill: boolean         // true，关闭则缺口只登记不补
     maxBackfills: number      // 2，每晚最多补几个会话
     promote: boolean          // true，关闭则完全不写 global/
@@ -543,11 +561,13 @@ src/
 | 一致性核查 | 已完成 | 确定性去重 + 模型核查；退役只划掉、记录被谁取代 |
 | 出处校验 | 已完成 | 引文必须能在被引事件里找到，否则替换为真实原文截断 |
 | 过程性事实过滤 | 已完成 | 提示词 + 双条件代码过滤 |
+| 压缩锚点保护 | 已完成 | 每个在册锚点必须被覆盖，缺一个就拒绝整次压缩 |
+| 标签维护 | 已完成 | 超过 `maxTags` 的主题由模型从已有标签重选，每晚限 10 个 |
 | prompts 外部化 | 已完成 | `prompts/{session-distill,nightly-compress,nightly-promote,rules}.md` 优先于内置 |
 | usage 追踪 | 已完成 | `log/usage.jsonl` 记录被注入的主题集合；夜间据此归档从未出现的主题 |
 | 面板 | 未做 | 第一版不含面板；`log/distill.jsonl` 与 `log/usage.jsonl` 是透明度来源 |
 
-测试覆盖 13 个文件 139 项，`pnpm typecheck` 与 `pnpm test` 均通过。
+测试覆盖 14 个文件 149 项，`pnpm typecheck` 与 `pnpm test` 均通过。
 
 实测中发现并修掉的两个缺陷，记在这里以免重犯：
 

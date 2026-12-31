@@ -94,6 +94,8 @@ describe('collectJson', () => {
     expect(prompts[1]).toContain('我检查了一下')
     expect(prompts[1]).toContain('{"facts":[{"claim":"..."}]}')
     expect(prompts[1]).toContain('不要重新思考')
+    // The prompt must name what was wrong, not just say "not JSON".
+    expect(prompts[1]).toContain('本次的问题：no JSON object')
   })
 
   it('falls back to an abstract nudge when the answer was empty', async () => {

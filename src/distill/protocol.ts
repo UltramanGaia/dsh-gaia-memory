@@ -204,6 +204,14 @@ export function parseCompressAnswer(raw: string, knownAnchors: ReadonlySet<strin
     }
     facts.push({ anchor, text, superseded: record['superseded'] === true, mergedAnchors: merged })
   }
+  // Compression reduces redundancy; it does not get to forget facts. Every
+  // standing anchor must map to exactly one compacted fact. A silent omission
+  // is how a 45-fact topic shrank to 4 and lost 23 anchors in one night.
+  const missing = [...knownAnchors].filter(anchor => !seen.has(anchor))
+  if (missing.length > 0) {
+    const named = missing.slice(0, 10)
+    return { ok: false, error: `compaction dropped ${missing.length} anchor(s): ${named.join(', ')}${missing.length > 10 ? ' …' : ''}` }
+  }
   return { ok: true, facts }
 }
 
@@ -306,4 +314,35 @@ export function parseReconcileAnswer(raw: string, knownAnchors: ReadonlySet<stri
     ops.push(by.length > 0 ? { anchor, by, why } : { anchor, why })
   }
   return { ok: true, ops }
+}
+
+/** One topic's rewritten tag list. */
+export type TagsOutcome =
+  | { ok: true; tags: string[] }
+  | { ok: false; error: string }
+
+/**
+ * Parse and validate a tag-cleanup answer.
+ *
+ * The answer may only pick from the existing tags: a cleanup pass shrinks a tag
+ * list, it does not introduce a new vocabulary. A tag that was never present is
+ * an invented one and rejects the whole answer.
+ * @param raw - the model's raw text.
+ * @param knownTags - tags the topic already carried.
+ * @param max - most tags the answer may keep.
+ * @returns the trimmed tag list, or the reason the answer was unusable.
+ */
+export function parseTagsAnswer(raw: string, knownTags: ReadonlySet<string>, max: number): TagsOutcome {
+  const object = extractObject(raw)
+  if (object === undefined) return { ok: false, error: 'answer contained no JSON object' }
+  const list = object['tags']
+  if (!Array.isArray(list)) return { ok: false, error: 'answer has no tags array' }
+  const tags: string[] = []
+  for (const entry of list) {
+    const tag = stringOf(entry)
+    if (tag.length === 0) continue
+    if (!knownTags.has(tag)) return { ok: false, error: `unknown tag ${JSON.stringify(tag)}` }
+    if (!tags.includes(tag)) tags.push(tag)
+  }
+  return { ok: true, tags: tags.slice(0, max) }
 }

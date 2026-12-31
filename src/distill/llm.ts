@@ -135,10 +135,11 @@ export interface JsonTask<T> {
 }
 
 /** Build the prompt that asks for a format fix rather than an answer. */
-function repairPrompt(badAnswer: string, formatHint: string): string {
+function repairPrompt(badAnswer: string, formatHint: string, reason: string): string {
   return [
-    '你上一次的输出不是合法 JSON。下面把它原样给你。',
+    '你上一次的输出没有通过校验。下面把它原样给你。',
     '请**只把它转换成要求的 JSON 格式**：保留你原来的结论，不要新增、不要删除、不要重新思考。',
+    `本次的问题：${reason}`,
     '只输出 JSON 对象本身，不要解释、不要代码围栏。',
     '',
     '## 你上一次的输出',
@@ -201,7 +202,7 @@ export async function collectJson<T>(task: JsonTask<T>): Promise<JsonOutcome<T>>
       // The tail was cut off, so there is nothing to convert; ask for less.
       prompt = `${task.prompt}\n\n## 注意\n\n上一次的输出被长度上限截断了。这次只输出最重要的少量条目（不超过 5 条），确保 JSON 完整闭合。`
     } else if (bad.trim().length > 0) {
-      prompt = repairPrompt(bad, task.formatHint)
+      prompt = repairPrompt(bad, task.formatHint, lastError)
     } else {
       prompt = `${task.prompt}${JSON_RETRY_SUFFIX}`
     }

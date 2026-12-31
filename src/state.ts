@@ -63,7 +63,7 @@ export interface NightlyState {
 export interface DistillLogEntry {
   at: string
   /** Which pass produced this line. */
-  kind: 'session' | 'nightly' | 'reconcile'
+  kind: 'session' | 'nightly' | 'reconcile' | 'tags'
   /** Whether this run read a live buffer or a stored log. */
   origin?: 'live' | 'backfill'
   /** Session identity for session runs. */
@@ -81,8 +81,10 @@ export interface DistillLogEntry {
   quotesReplaced?: number
   /** Facts retired by the nightly reconciliation. */
   retired?: number
-  /** Facts a reconciliation call was shown. */
+  /** Facts a reconciliation call was shown, or topics a tag pass examined. */
   reviewed?: number
+  /** Topic tag lists rewritten. */
+  cleaned?: number
   /** Model calls spent, including repair attempts. */
   attempts?: number
   tokens?: { in: number; out: number }

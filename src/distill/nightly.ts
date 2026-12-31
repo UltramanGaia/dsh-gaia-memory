@@ -36,6 +36,7 @@ import type { Fact, TopicDoc } from '../topic.ts'
 import type { UsageJournal } from '../usage.ts'
 import { runBackfill } from './backfill.ts'
 import { reconcileScope } from './reconcile.ts'
+import { cleanTopicTags } from './tags.ts'
 import type { SessionLogReader } from './backfill.ts'
 import { collectJson } from './llm.ts'
 import type { LlmStream } from './llm.ts'
@@ -91,6 +92,8 @@ export interface NightlySummary {
   archived: number
   /** Standing facts the reconciliation reviewed. */
   reviewed: number
+  /** Topics whose tag list was rewritten. */
+  tagsCleaned: number
   /** Facts retired because they were superseded, outdated, or duplicated. */
   retired: number
   /** Gap chunks distilled from stored logs. */
@@ -359,6 +362,7 @@ export async function runNightly(deps: NightlyDeps, now = new Date()): Promise<N
     promoted: 0,
     archived: 0,
     reviewed: 0,
+    tagsCleaned: 0,
     retired: 0,
     backfilled: 0,
     factsBackfilled: 0,
@@ -451,6 +455,36 @@ export async function runNightly(deps: NightlyDeps, now = new Date()): Promise<N
       summary.reviewed += report.reviewed
       summary.retired += report.retired + report.duplicates
       summary.failures.push(...report.failures)
+    }
+  }
+
+  // Tag lists are the promotion buckets; a bloom of stale labels makes
+  // cross-project matching meaningless. Clean them after facts are final.
+  if (config.maxTags > 0 && config.maxTagTopicsPerNight > 0) {
+    let budget = config.maxTagTopicsPerNight
+    for (const scope of scopes) {
+      if (deps.signal.aborted || budget <= 0) break
+      const report = await cleanTopicTags(
+        {
+          config: deps.config,
+          paths: deps.paths,
+          state: deps.state,
+          queue: deps.queue,
+          bounds: deps.bounds,
+          llm: deps.llm,
+          model: deps.model,
+          warn: deps.warn,
+          signal: deps.signal,
+        },
+        scope.dir,
+        scope.kind,
+        scope.label,
+        now,
+        budget,
+      )
+      summary.tagsCleaned += report.cleaned
+      summary.failures.push(...report.failures)
+      budget -= report.cleaned
     }
   }
 
