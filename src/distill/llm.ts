@@ -30,6 +30,15 @@ export interface CollectedAnswer {
    * which are different problems with different fixes.
    */
   truncated: boolean
+  /**
+   * Provider-reported failure delivered on the stream's finish chunk.
+   *
+   * Adapters may end a failed call with `finish.reason = { kind: 'error' }`
+   * instead of throwing. Ignoring it made a provider outage look like a model
+   * that answered without JSON, which is why one night of reconcile failed with
+   * zero tokens and no explanation.
+   */
+  failure: { message: string; code: string; status?: number } | undefined
 }
 
 /**
@@ -43,14 +52,21 @@ export async function collectAnswer(llm: LlmStream, options: GenerateOptions): P
   const parts: string[] = []
   const tokens = { in: 0, out: 0 }
   let truncated = false
+  let failure: CollectedAnswer['failure']
   for await (const chunk of llm.stream(options)) {
     if (chunk.type === 'text-delta') parts.push(chunk.text)
     else if (chunk.type === 'usage') {
       tokens.in += chunk.usage.inputTokens
       tokens.out += chunk.usage.outputTokens
-    } else if (chunk.type === 'finish' && chunk.reason.kind === 'max-tokens') truncated = true
+    } else if (chunk.type === 'finish') {
+      if (chunk.reason.kind === 'max-tokens') truncated = true
+      else if (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted') {
+        const { message, code, status } = chunk.reason.failure
+        failure = status === undefined ? { message, code } : { message, code, status }
+      }
+    }
   }
-  return { text: parts.join(''), tokens, truncated }
+  return { text: parts.join(''), tokens, truncated, failure }
 }
 
 /**
@@ -162,7 +178,7 @@ export async function collectJson<T>(task: JsonTask<T>): Promise<JsonOutcome<T>>
    * instead of only shortening the request. Observed: three reconcile attempts
    * each stopped at exactly 2048 tokens, so the batch never had room to finish.
    */
-  const run = async (prompt: string): Promise<string> => {
+  const run = async (prompt: string): Promise<{ text: string; failure: CollectedAnswer['failure'] }> => {
     const bound = lastTruncated ? Math.min(task.maxTokens * 2, 8192) : task.maxTokens
     const answer = await collectAnswer(task.llm, {
       provider: task.provider,
@@ -175,7 +191,7 @@ export async function collectJson<T>(task: JsonTask<T>): Promise<JsonOutcome<T>>
     tokens.in += answer.tokens.in
     tokens.out += answer.tokens.out
     lastTruncated = answer.truncated
-    return answer.text
+    return { text: answer.text, failure: answer.failure }
   }
 
   for (let attempt = 1; attempt <= limit; attempt += 1) {
@@ -192,7 +208,16 @@ export async function collectJson<T>(task: JsonTask<T>): Promise<JsonOutcome<T>>
 
     let raw: string
     try {
-      raw = await run(prompt)
+      const answer = await run(prompt)
+      raw = answer.text
+      // Some adapters report a failed call on the finish chunk rather than by
+      // throwing. Without this check the caller would parse an empty answer and
+      // blame the model's formatting.
+      if (answer.failure !== undefined) {
+        const status = answer.failure.status === undefined ? '' : ` (HTTP ${answer.failure.status})`
+        lastError = `provider error: ${answer.failure.message}${status} [${answer.failure.code}]`
+        return { ok: false, kind: 'provider', value: undefined, error: lastError, tokens, attempts: attempt, truncated: lastTruncated }
+      }
     } catch (error: unknown) {
       lastError = error instanceof Error ? error.message : String(error)
       // A provider error is not a formatting problem; report it as it is.

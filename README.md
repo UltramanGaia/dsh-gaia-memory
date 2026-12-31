@@ -104,6 +104,7 @@ Patch row (`cordis.patch.yml`):
 - **Recall is an always-present index.** The model sees one line per topic and reads the file it needs. There is no vector search and no trigger matching.
 - **Distillation costs tokens you cannot see in the session.** `<root>/log/distill.jsonl` records facts written, tokens spent, and duration per run.
 - **The nightly schedule is zone-aware but not zone-guessing.** If the host clock and your clock disagree, the pass runs at the wrong hour until you set `nightly.timeZone`.
+- **A provider failure that arrives on the stream's finish chunk is reported as a provider error** (with message, code and HTTP status), not mistaken for a model formatting problem. A provider outage costs that night's maintenance; the nightly still retries the next night.
 - **The nightly pass needs the process to be running.** A missed night runs at the next opportunity; with `nightly.catchUp: false` a slot missed by more than six hours is skipped.
 - **Sessions that started before the plugin did are recovered, not lost.** An event range the live feed never saw is recorded as a *gap* and re-read from the stored log at night, in byte-bounded chunks. Recovered facts say `补提炼自 <date>` in their provenance, because they were written today about a conversation that may be days old.
 - **A gap is never paid twice.** A successful back-fill advances the cursor as well as clearing the gap, so a reload cannot re-detect a range that was already read. A gap the cursor already covers is dropped without a model call.

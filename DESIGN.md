@@ -343,6 +343,8 @@ ctx.systemPrompt.section({
 
 `sessionQuery` 是可选服务（`ctx.get('sessionQuery')`），缺失时补提炼整体降级为只登记不补。
 
+**可选服务必须在调用时解析，不能在插件加载时捕获。** 加载顺序不保证服务已经挂载；一旦捕获到 `undefined`，补提炼会在整个进程生命周期里静默跳过——2026-12-29/30 两晚就是如此，5 条缺口一直 attempts=0。现在每次夜间运行现场 `ctx.get`。
+
 ---
 
 ### 7.6 一致性核查（reconcile）
@@ -479,6 +481,8 @@ src/
 **并发。** 所有写路径经过 `queue.ts`：按 scope 路径串行；跨进程用 `state/locks/<scope>.lock`（内容 `{pid, at}`，超过 5 分钟视为陈旧可抢占）。夜间与白天撞车时夜间让路——白天优先，因为用户在场。
 
 **失败。** 所有事件处理器外层捕获，绝不把异常抛回 agent 事件链。提炼失败时**不推进游标**，退避重试（同一会话最多连续 3 次，之后等夜间补提炼）。锁冲突跳过本次。
+
+模型调用有两种失败，必须分开：抛异常，和**在 `finish` 块上带 `reason.kind = error` 结束**。后者不抛异常，若只看异常就会被当成"模型答了但没 JSON"，日志里只剩 `answer contained no JSON object` 且 token 为 0——2026-12-30 整晚 14 个核查批次全失败却查不出原因，就是这个盲点。`collectAnswer` 现在会取出 `failure` 的 message / code / status，`collectJson` 将其归为 `provider` 失败，不做格式修复重试。
 
 **可观测。** `log/distill.jsonl` 每行一次运行：
 

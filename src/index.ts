@@ -154,10 +154,16 @@ export function apply(ctx: Context, row: ConfigValue): void {
     return projectFromCwd(directory)
   }
 
-  /** Stored-log reader, present only when the profile mounts session search. */
-  const sessionQuery = (ctx as unknown as {
-    get?: (name: string) => unknown
-  }).get?.('sessionQuery') as SessionLogReader | undefined
+  /**
+   * Stored-log reader, present only when the profile mounts session search.
+   *
+   * Resolved at call time rather than at load: a recomposition can mount the
+   * service after this plugin activates, and a load-time capture would then be
+   * undefined for the rest of the process — which is exactly how gap back-fill
+   * silently stopped running while five gaps stayed unpaid.
+   */
+  const sessionQuery = (): SessionLogReader | undefined =>
+    (ctx as unknown as { get?: (name: string) => unknown }).get?.('sessionQuery') as SessionLogReader | undefined
 
   /**
    * Record the events this plugin can no longer see for one session.
@@ -444,7 +450,10 @@ export function apply(ctx: Context, row: ConfigValue): void {
         warn,
         signal: controller.signal,
         usage,
-        ...(sessionQuery === undefined ? {} : { query: sessionQuery }),
+        ...((() => {
+          const query = sessionQuery()
+          return query === undefined ? {} : { query }
+        })()),
         projectOf: projectFromCwd,
       }, now)
       trace('nightly', summary)

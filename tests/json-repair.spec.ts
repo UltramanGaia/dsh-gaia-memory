@@ -4,7 +4,7 @@ import { collectJson } from '../src/distill/llm.ts'
 import type { LlmStream } from '../src/distill/llm.ts'
 
 /** A stream that answers with the next scripted reply on each call. */
-function scripted(replies: readonly { text: string; truncated?: boolean }[]): { llm: LlmStream; prompts: string[] } {
+function scripted(replies: readonly { text: string; truncated?: boolean; error?: string }[]): { llm: LlmStream; prompts: string[] } {
   const prompts: string[] = []
   let call = 0
   const llm: LlmStream = {
@@ -21,6 +21,11 @@ function scripted(replies: readonly { text: string; truncated?: boolean }[]): { 
       yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } } as StreamChunk
       if (reply.truncated === true) {
         yield { type: 'finish', reason: { kind: 'max-tokens' } } as StreamChunk
+      } else if (reply.error !== undefined) {
+        yield {
+          type: 'finish',
+          reason: { kind: 'error', failure: { message: reply.error, code: 'provider_error', status: 503 } },
+        } as StreamChunk
       } else {
         yield { type: 'finish', reason: { kind: 'stop' } } as StreamChunk
       }
@@ -110,6 +115,18 @@ describe('collectJson', () => {
     expect(outcome.ok).toBe(true)
     expect(prompts[1]).toContain('被长度上限截断')
     expect(prompts[1]).not.toContain('不要重新思考')
+  })
+
+  it('reports a failure carried on the finish chunk as a provider error, with its detail', async () => {
+    const { llm, prompts } = scripted([{ text: '', error: 'upstream overloaded' }])
+    const outcome = await collectJson({ ...TASK, llm })
+    expect(outcome.ok).toBe(false)
+    expect(outcome.kind).toBe('provider')
+    expect(outcome.error).toContain('upstream overloaded')
+    expect(outcome.error).toContain('503')
+    // One attempt: a provider failure is not a formatting failure to repair.
+    expect(outcome.attempts).toBe(1)
+    expect(prompts).toHaveLength(1)
   })
 
   it('does not retry a provider failure', async () => {
