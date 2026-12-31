@@ -8,6 +8,7 @@ import { resolveConfig } from '../src/config.ts'
 import { distillSession } from '../src/distill/session.ts'
 import type { LlmStream, ProjectTarget } from '../src/distill/session.ts'
 import { IndexInjector } from '../src/inject.ts'
+import { renderIndex } from '../src/index-gen.ts'
 import { libraryPaths } from '../src/paths.ts'
 import { KeyedQueue } from '../src/queue.ts'
 import { StateStore } from '../src/state.ts'
@@ -231,5 +232,28 @@ describe('IndexInjector', () => {
     const injector = new IndexInjector(libraryPaths(root), config, config.scan)
     const text = await injector.render(alpha)
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(400 + 200)
+  })
+
+  it('injects a clock-free index that stays byte-identical across renders', async () => {
+    const root = library()
+    const alpha = target(root, 'alpha-00000001')
+    await ensureDir(alpha.dir)
+    const run = await deps(root, replying(ANSWER))
+    await distillSession(run.deps, alpha, 'ses_a', conversation())
+
+    const config = resolveConfig(root, {})
+    const first = await renderIndex(alpha.dir, 'alpha', config.scan, '2026-01-01T00:00:00.000Z', { stamp: false })
+    const second = await renderIndex(alpha.dir, 'alpha', config.scan, '2026-01-02T00:00:00.000Z', { stamp: false })
+    expect(first.text).toBe(second.text)
+    expect(first.text).not.toContain('更新：')
+    expect(first.text).toContain('2 条事实')
+
+    // The on-disk index still records when it was written.
+    const stamped = await renderIndex(alpha.dir, 'alpha', config.scan, '2026-01-01T00:00:00.000Z')
+    expect(stamped.text).toContain('更新：')
+    expect(stamped.text).not.toBe(first.text)
+
+    const injector = new IndexInjector(libraryPaths(root), config, config.scan)
+    expect(await injector.render(alpha)).not.toContain('更新：')
   })
 })

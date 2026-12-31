@@ -56,6 +56,9 @@ export interface IndexRender {
  * @param label - human-facing name of the scope.
  * @param bounds - walk bounds.
  * @param now - ISO timestamp written into the header.
+ * @param options.stamp - whether the volatile `更新：<time>` line is rendered.
+ *   The injected section omits it so an unchanged index stays byte-identical
+ *   across renders and does not append a system-message update every minute.
  * @returns the rendered index and its totals.
  */
 export async function renderIndex(
@@ -63,6 +66,7 @@ export async function renderIndex(
   label: string,
   bounds: WalkBounds,
   now: string,
+  options: { stamp?: boolean } = {},
 ): Promise<IndexRender> {
   const topics = await scanScope(scopeDir, bounds)
   if (topics.length === 0) return { text: '', topics: 0, facts: 0, topicsPaths: [] }
@@ -82,7 +86,9 @@ export async function renderIndex(
     `# ${label}`,
     '',
     `根目录：${scopeDir}`,
-    `更新：${now} · ${topics.length} 个主题 · ${facts} 条事实`,
+    options.stamp === false
+      ? `${topics.length} 个主题 · ${facts} 条事实`
+      : `更新：${now} · ${topics.length} 个主题 · ${facts} 条事实`,
     '',
   ]
   for (const [group, entries] of [...groups.entries()].sort(([left], [right]) => left.localeCompare(right))) {

@@ -67,6 +67,8 @@ DSH 的长期记忆插件：**markdown 目录**是存储，`global/` 是跨项�
   provider 失败（抛异常或 `finish.reason.kind = error/aborted`）不重试。
 - `parseCompressAnswer` 校验全覆盖；`parseReconcileAnswer` 校验锚点存在；`parseTagsAnswer` 只允许已有标签。
 - 调度器每次检查写一行 `nightly-check`（时区、配置时刻、当地日期、上次运行日、是否到期、目标时刻）。
+- 系统提示词里的记忆索引**按 session 冻结**（会话开始时快照，整个会话周期不变）；注入文本不含时间戳/时钟。
+  记忆写入只影响下一个会话；不要为了「实时」去刷新正在运行的会话的 section——DSH 会把每次变化追加成整段 system message。
 - 夜间失败仍更新 `lastRunDay`（避免同一天反复重跑），但 `summary.failures` 与日志必须保留失败原因。
 - 提示词：`<root>/prompts/{session-distill,nightly-compress,nightly-promote,nightly-tags,rules}.md` 优先于内置；
   首次落盘，**已有文件永不覆盖**；用户可只改文件、不重装。

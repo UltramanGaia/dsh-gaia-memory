@@ -110,6 +110,8 @@ export function apply(ctx: Context, row: ConfigValue): void {
   const controllers = new Set<AbortController>()
   const agents = new Map<string, AgentState>()
   const projects = new Map<string, CachedProject>()
+  /** The memory section each session started with; frozen for that session. */
+  const sessionSnapshots = new WeakMap<Session, string>()
 
   /** Warn without letting a memory failure reach the agent event chain. */
   const warn = (message: unknown): void => {
@@ -204,6 +206,21 @@ export function apply(ctx: Context, row: ConfigValue): void {
     } catch {
       return 0
     }
+  }
+
+  /**
+   * Render a session's memory section once and freeze it for that session.
+   *
+   * Mid-session memory writes still change the library, but must not change
+   * this session's system prompt: DSH appends every changed section as a new
+   * system message, so a live index would re-send the whole section on every
+   * distillation and timestamp tick. New knowledge is picked up by the next
+   * session, which is the audience memory is written for anyway.
+   */
+  const primeSessionSection = async (session: Session, project: ProjectTarget | null): Promise<void> => {
+    if (project !== null) await ensureDir(project.dir)
+    const text = await injector.refresh(project)
+    if (!sessionSnapshots.has(session)) sessionSnapshots.set(session, text)
   }
 
   /** Route for one agent's distillation: configured, else the session's own model. */
@@ -319,11 +336,7 @@ export function apply(ctx: Context, row: ConfigValue): void {
     const project = projectOf(agent.session)
     trace('agent-setup', { session: String(agent.id), project: project?.slug ?? null })
     void recordAdoptionGap(agent).catch(error => warn(error))
-    if (project !== null) {
-      void ensureDir(project.dir)
-        .then(() => injector.refresh(project))
-        .catch(() => undefined)
-    }
+    void primeSessionSection(agent.session, project).catch(error => warn(error))
     schedule(agent, agentState)
   }
 
@@ -378,8 +391,12 @@ export function apply(ctx: Context, row: ConfigValue): void {
     text: (assembly: AssembleContext) => {
       try {
         const session = assembly.session
-        const project = session === undefined ? null : projectOf(session)
-        return injector.cached(project)
+        if (session === undefined) return injector.cached(null)
+        const snapshot = sessionSnapshots.get(session)
+        if (snapshot !== undefined) return snapshot
+        // Not primed yet: serve the cache for this first assembly, and let the
+        // snapshot take over when the background priming finishes.
+        return injector.cached(projectOf(session))
       } catch (error: unknown) {
         warn(error)
         return ''

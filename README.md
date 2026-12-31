@@ -113,6 +113,7 @@ Patch row (`cordis.patch.yml`):
 ## Known limits
 
 - **Recall is an always-present index.** The model sees one line per topic and reads the file it needs. There is no vector search and no trigger matching.
+- **The index is frozen for the life of a session.** Memory written mid-session (by this session, another session, or the nightly pass) becomes visible in the next session, not in the running one. This keeps the system prompt stable: DSH re-sends a whole section whenever it changes, which measured as 148 updates and 303 KB in one long session. The injected text also omits the clock so an unchanged index does not churn.
 - **Distillation costs tokens you cannot see in the session.** `<root>/log/distill.jsonl` records facts written, tokens spent, and duration per run.
 - **The nightly schedule is zone-aware but not zone-guessing.** If the host clock and your clock disagree, the pass runs at the wrong hour until you set `nightly.timeZone`.
 - **A provider failure that arrives on the stream's finish chunk is reported as a provider error** (with message, code and HTTP status), not mistaken for a model formatting problem. A provider outage costs that night's maintenance; the nightly still retries the next night.

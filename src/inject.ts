@@ -81,7 +81,9 @@ export class IndexInjector {
     if (cached !== undefined && now - cached.at < this.config.inject.cacheTtlMs) {
       return { text: cached.text, topics: cached.topics }
     }
-    const rendered = await renderIndex(directory, label, this.bounds, new Date(now).toISOString())
+    // Injected text must be a pure function of the memory content: a changing
+    // clock would make every TTL refresh append a new system message.
+    const rendered = await renderIndex(directory, label, this.bounds, new Date(now).toISOString(), { stamp: false })
     this.scopes.set(directory, { text: rendered.text, at: now, topics: rendered.topicsPaths })
     return { text: rendered.text, topics: rendered.topicsPaths }
   }
@@ -182,4 +184,3 @@ export class IndexInjector {
     return entry?.text ?? ''
   }
 }
-
