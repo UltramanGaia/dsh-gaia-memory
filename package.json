@@ -31,7 +31,7 @@
     "cordis.patch.yml"
   ],
   "engines": {
-    "dsh": "^0.4.1-alpha.1"
+    "dsh": "0.4.x"
   },
   "dsh": {
     "bundle": {

@@ -60,7 +60,7 @@ The anchor survives compaction and drives deduplication. The provenance records 
 
 ## Install
 
-Requires DSH 0.4.x starting at `0.4.1-alpha.1` (declared in `engines.dsh`).
+Requires DSH 0.4.x, including prereleases (declared in `engines.dsh`).
 
 ```sh
 dsh plugin --profile <name> add /absolute/path/to/dsh-gaia-memory
